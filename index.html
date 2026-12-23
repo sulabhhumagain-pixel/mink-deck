@@ -42,7 +42,12 @@
 <main id="view" tabindex="-1"></main>
 
 <section class="now" aria-label="Now playing">
-  <div class="video"><div id="yt"></div></div>
+  <div class="slab stage">
+    <div class="sleeve"><i class="vinyl"></i><img id="big" alt=""></div>
+    <b id="name"></b><small id="by"></small>
+    <div id="wave" hidden></div>
+    <a id="credit" target="_blank" rel="noopener"></a>
+  </div>
   <div class="slab upnext"><h2>Next up</h2><div id="queue"></div></div>
 </section>
 
@@ -68,8 +73,14 @@
 </nav>
 <div id="toast" role="status"></div>
 
+<div id="engine" class="slab" inert>
+  <p>Tap play here once to turn the sound on</p>
+  <iframe id="sc" title="SoundCloud player" allow="autoplay; encrypted-media"></iframe>
+</div>
+<input id="add" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg" hidden>
+<script src="https://w.soundcloud.com/player/api.js"></script>
 <script src="songs.js"></script>
 <script src="app.js"></script>
-<script src="https://www.youtube.com/iframe_api" async></script>
+
 </body>
 </html>
