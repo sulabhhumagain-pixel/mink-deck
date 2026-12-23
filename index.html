@@ -9,6 +9,7 @@
 <meta name="theme-color" content="#000000">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Mink deck">
+<link rel="preconnect" href="https://w.soundcloud.com"><link rel="preconnect" href="https://widget.sndcdn.com"><link rel="preconnect" href="https://api-widget.soundcloud.com">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" href="icon.png">
@@ -75,7 +76,7 @@
 
 <div id="engine" class="slab" inert>
   <p>Tap play here once to turn the sound on</p>
-  <iframe id="sc" title="SoundCloud player" allow="autoplay; encrypted-media"></iframe>
+  <div id="frames"></div>
 </div>
 <input id="add" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg" hidden>
 <script src="https://w.soundcloud.com/player/api.js"></script>
