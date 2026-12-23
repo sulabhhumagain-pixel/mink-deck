@@ -341,19 +341,18 @@ function page(name) {
   players.set(name, p);
   p.frame.title = 'SoundCloud player';
   p.frame.allow = 'autoplay; encrypted-media';
-  if (name === 'fakemink') p.frame.className = 'long';   // the list only loads as far as it can be seen
   p.frame.src = `https://w.soundcloud.com/player/?${new URLSearchParams({ url: scUrl(name), single_active: false, show_artwork: false, hide_related: true, show_comments: false, show_teaser: false, show_reposts: false })}`;
   $('frames').append(p.frame);
   p.w = SC.Widget(p.frame);
   const E = SC.Widget.Events, mine = d => p === active && d.soundId === soundId;
-  p.loaded = new Promise(done => p.w.bind(E.READY, () => {
+  p.usable = new Promise(done => { p.done = done; });
+  p.w.bind(E.READY, () => {
     if (p.ready) return;
     p.ready = true;
     p.w.setVolume(saved.vol);
-    if (iphone) { p.w.play(); setTimeout(() => primed(p), 4000); }   // blocked without a tap, but it fetches the song so the tap works at once
-    list(p);
-    done();
-  }));
+    if (iphone) { p.w.play(); setTimeout(primed, 6000, p); } else primed(p);   // blocked without a tap, but it fetches the song so the tap works at once
+    if (name !== 'fakemink') list(p);
+  });
   p.w.bind(E.PLAY, d => { if (idle(p)) { if (p.primed) p.w.pause(); } else if (mine(d)) began(); });
   p.w.bind(E.PAUSE, d => { primed(p); if (mine(d)) drawPlay(false); });
   p.w.bind(E.PLAY_PROGRESS, d => { if (mine(d) && !fresh) at = d.currentPosition / 1000; if (idle(p)) p.w.pause(); });
@@ -362,8 +361,10 @@ function page(name) {
   return p;
 }
 function primed(p) {
-  if (p.primed) return;
-  p.primed = true;
+  if (p.usable === true) return;
+  p.usable = p.primed = true;
+  p.done();
+  if (p === players.get('fakemink')) { p.frame.classList.add('long'); list(p); }   // the list only loads as far as it can be seen, so make it tall
   if (p === active) { document.body.classList.remove('waiting'); if (wanted) toast('Ready. Tap play'); }
 }
 // Read which songs a page holds. The long list grows for a few seconds
@@ -373,7 +374,7 @@ function list(p, still = 0) {
     all.forEach((x, i) => x.permalink_url && p.songs.set(x.permalink_url.replace('https://soundcloud.com/', ''), { i, id: x.id, wave: x.waveform_url, len: x.duration / 1000 }));
     if (p === active && !soundId) go();
     still = p.songs.size === before ? still + 1 : 0;
-    if (p.frame.className && still < 6) setTimeout(list, 1000, p, still);
+    if (p.frame.classList.contains('long') && still < 6) setTimeout(list, 1000, p, still);
     else if (p === active && !soundId && wanted) failed();
   });
 }
@@ -398,7 +399,8 @@ document.addEventListener('click', () => {
 }, true);
 async function connect() {
   if (!window.SC) return;
-  await page('fakemink').loaded;
+  if (active) await active.usable;   // the current song goes first, so the first tap works as early as possible
+  await page('fakemink').usable;
   if (iphone) for (const s of SONGS.mine) if (s.sc) page(pageOf(s));
 }let dragging = false;
 setInterval(() => {
