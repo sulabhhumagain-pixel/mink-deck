@@ -355,7 +355,7 @@ function page(name) {
     if (name !== 'fakemink') list(p);
   });
   p.w.bind(E.PLAY, d => { if (idle(p)) { if (p.primed) p.w.pause(); } else if (mine(d)) began(); });
-  p.w.bind(E.PAUSE, d => { primed(p); if (mine(d)) drawPlay(false); });
+  p.w.bind(E.PAUSE, d => { primed(p); if (mine(d)) { drawPlay(false); if (iphone && wanted && !at) p.open = false; } });   // refused: unlock again on the next tap
   p.w.bind(E.PLAY_PROGRESS, d => { if (mine(d) && !fresh) at = d.currentPosition / 1000; if (idle(p)) p.w.pause(); });
   p.w.bind(E.FINISH, d => { p.on = -1; if (mine(d)) { drawPlay(false); p.w.pause(); skip(1, true); } });
   p.w.bind(E.ERROR, () => { if (p === active && wanted) failed(); });
@@ -378,7 +378,7 @@ function list(p, tries = 0) {
     const waiting = p === active && !soundId;
     if (waiting) go();
     if (p.frame.classList.contains('long') && tries < 60 && !own.every(s => p.songs.has(s.sc))) {
-      if (p.size === all.length && (idle(p) || !soundId)) { p.w.skip(all.length - 1); p.w.pause(); p.on = all.length - 1; }
+      if (p.open && p.size === all.length && (idle(p) || !soundId)) { p.w.skip(all.length - 1); p.w.pause(); p.on = all.length - 1; }
       p.size = all.length;
       setTimeout(list, 600, p, tries + 1);
       return;
