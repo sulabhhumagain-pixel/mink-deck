@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mink deck</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mink deck">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Michroma&family=Saira:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11 12 3l9 8v10h-6v-6H9v6H3z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="M10.5 3a7.5 7.5 0 1 0 4.6 13.4l4.8 4.8 1.8-1.8-4.8-4.8A7.5 7.5 0 0 0 10.5 3m0 2.5a5 5 0 1 1 0 10 5 5 0 0 1 0-10"/></symbol>
+  <symbol id="i-library" viewBox="0 0 24 24"><path d="M3 3h3v18H3zm6 0h3v18H9zm5.2.8 2.9-.8 4.7 17.2-2.9.8z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3.5v17L20.5 12z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M5 4h5v16H5zm9 0h5v16h-5z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M4 4v16l12-8zm13 0h3v16h-3z"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M20 4v16L8 12zM4 4h3v16H4z"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M16 3l5 4-5 4V8.200h-1.500L7.200 18.200H3v-2.400h3L13.300 5.800H16zM3 5.800h4.200l2.300 3.100-1.500 2L6 8.200H3zM16 13l5 4-5 4v-2.800h-2.700l-2.300-3.100 1.500-2 2 2.700H16z"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M7 7h9v3l5-4.500L16 1v3.500H4.500V12H7zm10 10H8v-3l-5 4.500L8 23v-3.500h11.500V12H17z"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 21 3.600 12.600a5.400 5.400 0 0 1 7.700-7.600l.7.700.7-.7a5.400 5.400 0 0 1 7.700 7.600z"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M3 9v6h4l6 5V4L7 9zm12.500-.8v7.600a4.500 4.500 0 0 0 0-7.600"/></symbol>
+</svg>
+<div class="floor" aria-hidden="true"><i></i></div>
+
+<nav class="lib slab" aria-label="Library">
+  <div class="brand">Mink deck</div>
+  <a href="#home"><svg><use href="#i-home"/></svg>Home</a>
+  <a href="#search"><svg><use href="#i-search"/></svg>Search</a>
+  <h2>Your library</h2>
+  <div class="lists" id="lists"></div>
+</nav>
+
+<main id="view" tabindex="-1"></main>
+
+<section class="now" aria-label="Now playing">
+  <div class="video"><div id="yt"></div></div>
+  <div class="slab upnext"><h2>Next up</h2><div id="queue"></div></div>
+</section>
+
+<footer class="bar slab" aria-label="Player">
+  <img id="cover" alt="">
+  <div class="song"><b id="title"></b><small id="artist"></small></div>
+  <button id="like" class="like" aria-label="Like this song"><svg><use href="#i-heart"/></svg></button>
+  <div class="keys">
+    <button id="shuffle" aria-label="Shuffle"><svg><use href="#i-shuffle"/></svg></button>
+    <button id="prev" aria-label="Previous"><svg><use href="#i-prev"/></svg></button>
+    <button id="play" class="go" aria-label="Play"><svg><use href="#i-play"/></svg></button>
+    <button id="next" aria-label="Next"><svg><use href="#i-next"/></svg></button>
+    <button id="repeat" aria-label="Repeat"><svg><use href="#i-repeat"/></svg><span></span></button>
+  </div>
+  <div class="seek"><time id="at">0:00</time><input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Position in song"><time id="end">0:00</time></div>
+  <label class="vol"><svg><use href="#i-volume"/></svg><input id="vol" type="range" min="0" max="100" value="100" aria-label="Volume"></label>
+</footer>
+
+<nav class="tabs" aria-label="Main">
+  <a href="#home"><svg><use href="#i-home"/></svg>Home</a>
+  <a href="#search"><svg><use href="#i-search"/></svg>Search</a>
+  <a href="#library"><svg><use href="#i-library"/></svg>Library</a>
+</nav>
+<div id="toast" role="status"></div>
+
+<script src="songs.js"></script>
+<script src="app.js"></script>
+<script src="https://www.youtube.com/iframe_api" async></script>
+</body>
+</html>
