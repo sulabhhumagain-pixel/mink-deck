@@ -22,6 +22,7 @@ const lists = {
   liked: { name: 'Liked songs', icon: 'heart', get: () => pick(saved.liked) },
   mink: { name: 'All fakemink', years: true, face: SONGS.mink.find(s => s.t === 'Easter Pink').art, get: () => SONGS.mink },
   repeat: { name: 'On repeat', icon: 'repeat', get: () => pick(Object.keys(saved.plays).sort((a, b) => saved.plays[b] - saved.plays[a]).slice(0, 30)) },
+  files: { name: 'My files', icon: 'library', get: () => pick([...files.keys()]) },
   recent: { name: 'Recently played', icon: 'play', get: () => pick(saved.recent) },
 };
 const releases = Map.groupBy ? Map.groupBy(SONGS.mink, s => s.r) : SONGS.mink.reduce((m, s) => m.set(s.r, [...m.get(s.r) || [], s]), new Map());
@@ -30,7 +31,51 @@ for (const [name, songs] of releases) if (name && songs.length > 3) {
   const id = `album${albums.push(`album${albums.length + 1}`)}`;
   lists[id] = { name, album: true, get: () => songs };
 }
-const library = ['mine', 'liked', 'mink', 'repeat', 'recent', ...albums];
+const library = ['mine', 'liked', 'mink', 'files', 'repeat', 'recent', ...albums];
+
+// ---- Your own files: kept in this browser's storage, always played instead of SoundCloud
+const files = new Map();
+const canPlay = s => files.has(s.key) || s.sc;
+const db = new Promise((ok, no) => {
+  const r = indexedDB.open('mink', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('files', { keyPath: 'key' });
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => no(r.error);
+});
+async function store(mode, run) {
+  const t = (await db).transaction('files', mode), r = run(t.objectStore('files'));
+  await new Promise((ok, no) => { t.oncomplete = ok; t.onerror = t.onabort = () => no(t.error); });
+  return r.result;
+}
+const plain = s => s.toLowerCase().replace(/’/g, "'").replace(/\s*[([](feat|ft|with|prod|official|audio|explicit|lyrics?)\b.*$/, '').replace(/[^\p{L}\p{N}#$&]/gu, '');
+// "01 - Artist - Title.mp3" -> the matching song, or a new one if it isn't in the lists
+function matchFile(name) {
+  const parts = name.replace(/\.\w+$/, '').replace(/^\d+\s*[-.]\s*/, '').split(/\s+[-–]\s+/);
+  const t = parts.pop().trim(), a = parts.join(' - ').trim(), words = a.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 2);
+  return [...byKey.values()].find(s => plain(s.t) === plain(t) && (!words.length || words.some(w => s.a.toLowerCase().includes(w))))
+    || { t, a: a || 'My file', r: '', y: '', l: '', art: 'icon.png', key: `file|${name}` };
+}
+function keep({ key, blob, song }) {
+  if (song && !byKey.has(key)) byKey.set(key, song);
+  files.set(key, blob);
+}
+let addTo = '';
+$('add').onchange = async () => {
+  let n = 0;
+  try {
+    for (const f of $('add').files) {
+      const s = byKey.get(addTo) || matchFile(f.name);
+      const rec = { key: s.key, blob: f, song: s.art === 'icon.png' ? s : undefined };
+      await store('readwrite', o => o.put(rec));
+      keep(rec); n++;
+    }
+    navigator.storage?.persist?.();
+    toast(n === 1 ? 'Song added to this device' : `${n} songs added to this device`);
+  } catch { toast(n ? `Added ${n}, then ran out of space` : 'Could not save that file on this device'); }
+  $('add').value = '';
+  drawLists(); open();
+};
+const askFile = key => { addTo = key; $('add').multiple = !key; $('add').click(); };
 
 // ---- Drawing
 const art = l => l.icon ? `<span class="art">${icon(l.icon)}</span>` : `<img class="art" src="${l.face || l.get()[0].art}" alt="">`;
@@ -40,9 +85,9 @@ const heart = s => `<button class="like" data-like="${esc(s.key)}" aria-pressed=
 let shown = {};   // group name -> songs on screen, so a tap knows which list to queue
 function row(s, i, group) {
   const inner = `<img src="${s.art}" alt="" loading="lazy"><span><b>${esc(s.t)}</b><small>${esc(s.a)}</small></span>`;
-  if (s.yt) return `<div class="row" data-key="${s.yt}"><button class="pick" data-play="${group}:${i}">${inner}</button>${heart(s)}<small>${s.l}</small></div>`;
-  const find = `https://www.youtube.com/results?search_query=${encodeURIComponent(`${s.a} ${s.t}`)}`;
-  return `<div class="row off"><a class="pick" href="${find}" target="_blank" rel="noopener">${inner}</a>${heart(s)}<small>Find</small></div>`;
+  if (!canPlay(s)) return `<div class="row off"><button class="pick" data-add="${esc(s.key)}">${inner}</button>${heart(s)}<small>Add</small></div>`;
+  const end = location.hash === '#files' ? `<button class="drop" data-drop="${esc(s.key)}" aria-label="Remove ${esc(s.t)} from this device">&times;</button>` : `<small>${s.l}</small>`;
+  return `<div class="row" data-key="${esc(s.key)}" data-id="${s.s || ''}"><button class="pick" data-play="${group}:${i}">${inner}</button>${heart(s)}${end}</div>`;
 }
 function rows(songs, group, years) {
   shown[group] = songs;
@@ -65,7 +110,7 @@ const pages = {
       ${deckHtml()}
       ${shelf('Recently played', songCards(recent.slice(0, 12), 'recent'))}
       ${shelf('On repeat', songCards(lists.repeat.get().slice(0, 12), 'repeat'))}
-      ${shelf('Newest from fakemink', songCards(SONGS.mink.filter(s => s.yt).slice(0, 12), 'new'))}
+      ${shelf('Newest from fakemink', songCards(SONGS.mink.filter(canPlay).slice(0, 12), 'new'))}
       ${shelf('fakemink albums', listCards(albums))}`;
     deal(SONGS.mine, 6);
   },
@@ -84,17 +129,17 @@ const pages = {
   },
   library() {
     $('view').innerHTML = `<h1>Your library</h1><div class="rows">${library.map(id => `<a class="row" href="#${id}" style="grid-template-columns:minmax(0,1fr)"><span class="pick">${art(lists[id]).replace('class="art"', 'class="art" style="width:46px;border-radius:7px"')}<span><b>${esc(lists[id].name)}</b><small>${about(lists[id])}</small></span></span></a>`).join('')}</div>
-      <p class="quiet">Likes and history stay on this device. Songs play through YouTube: <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener">YouTube terms</a>, <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google privacy policy</a>.</p>`;
+      <p class="quiet">Likes and history stay on this device. Songs stream from <a href="https://soundcloud.com" target="_blank" rel="noopener">SoundCloud</a> unless you add your own file.</p><div class="actions"><button class="btn hot" data-add="">Add my files</button></div>`;
   },
   list(id) {
-    const l = lists[id], songs = l.get(), can = songs.filter(s => s.yt).length;
+    const l = lists[id], songs = l.get(), can = songs.filter(canPlay).length;
     if (!songs.length) {
-      $('view').innerHTML = `<h1>${esc(l.name)}</h1><p class="quiet">${id === 'liked' ? 'Tap the heart on a song and it shows up here.' : 'Play a few songs and they show up here.'}</p><div class="actions"><a class="btn hot" href="#mine">Open My songs</a></div>`;
+      $('view').innerHTML = `<h1>${esc(l.name)}</h1><p class="quiet">${id === 'liked' ? 'Tap the heart on a song and it shows up here.' : id === 'files' ? 'Add MP3 or M4A files you own. They play with no ads, even offline. Name them "Artist - Title" and they replace the matching song.' : 'Play a few songs and they show up here.'}</p><div class="actions">${id === 'files' ? '<button class="btn hot" data-add="">Add my files</button>' : '<a class="btn hot" href="#mine">Open My songs</a>'}</div>`;
       return;
     }
-    $('view').innerHTML = `<div><h1>${esc(l.name)}</h1><p class="quiet">${about(l)}${can < songs.length ? `, ${can} play here` : ''}</p></div>
+    $('view').innerHTML = `<div><h1>${esc(l.name)}</h1><p class="quiet">${about(l)}${can < songs.length ? `, ${can} ready to play. Tap a grey one to add your own file.` : ''}</p></div>
       ${deckHtml()}
-      <div class="actions"><button class="btn hot" data-all="${id}">${icon('play')}Play</button><button class="btn" data-mix="${id}">${icon('shuffle')}Shuffle</button></div>
+      <div class="actions"><button class="btn hot" data-all="${id}">${icon('play')}Play</button><button class="btn" data-mix="${id}">${icon('shuffle')}Shuffle</button>${id === 'files' ? '<button class="btn" data-add="">Add my files</button>' : ''}</div>
       ${rows(songs, 'list', l.years)}`;
     deal(songs, 0);
   },
@@ -137,11 +182,11 @@ function pose() {
 }
 
 // ---- Queue
-let queue = [], pos = 0, yt, ready = false, wanted = false, misses = 0, nudge;
+let queue = [], pos = 0, wanted = false, misses = 0, nudge;
 const current = () => queue[pos];
 const mix = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 function start(songs, first) {
-  const can = songs.filter(s => s.yt);
+  const can = songs.filter(canPlay);
   if (!can.length) return;
   queue = saved.shuffle ? [first, ...mix(can.filter(s => s !== first))] : can;
   pos = queue.indexOf(first);
@@ -150,33 +195,51 @@ function start(songs, first) {
 function load(play = true) {
   const s = current();
   wanted = play;
-  $('cover').src = s.art;
-  $('title').textContent = s.t;
-  $('artist').textContent = s.a;
+  $('cover').src = $('big').src = s.art;
+  $('title').textContent = $('name').textContent = s.t;
+  $('artist').textContent = $('by').textContent = s.a;
   $('like').dataset.like = s.key;
-  if (ready) play ? yt.loadVideoById(s.yt) : yt.cueVideoById(s.yt);
-  if (play) {
-    saved.recent = [s.key, ...saved.recent.filter(k => k !== s.key)].slice(0, 50);
-    saved.plays[s.key] = (saved.plays[s.key] || 0) + 1;
-    save();
-    drawLists();
-    // iPhones can refuse the very first start unless the video itself is tapped.
-    clearTimeout(nudge);
-    nudge = setTimeout(() => { if (wanted && ready && !moving && ![1, 3].includes(yt.getPlayerState())) toast('Tap the video once to start'); }, 2500);
-  }
+  cue(s, play);
+  counted = false;
+  if (play) count();
   if (deck?.isConnected && dealt.includes(s)) spin(dealt.indexOf(s));
   mark();
 }
+// Remember a song once per play, and help if the browser blocks the start
+let counted = false;
+function count() {
+  const { key } = current();
+  counted = true;
+  saved.recent = [key, ...saved.recent.filter(k => k !== key)].slice(0, 50);
+  saved.plays[key] = (saved.plays[key] || 0) + 1;
+  save();
+  drawLists();
+  help();
+}
+// No sound after 5 s: load the song once more, then show SoundCloud's own play button (a phone may insist on a tap there)
+function help(again) {
+  clearTimeout(nudge);
+  nudge = setTimeout(() => {
+    if (!wanted || at > 0) return;
+    if (source === 'file') return toast('Press play to start');
+    if (again || matchMedia('(pointer: coarse)').matches) return ask(true);
+    cue(current(), true);
+    help(true);
+  }, 5000);
+}
+const ask = on => { $('engine').classList.toggle('ask', on); $('engine').inert = !on; };
 function skip(by, ended) {
-  if (ended && saved.repeat === 'one') { yt.seekTo(0); yt.playVideo(); return; }
-  if (by < 0 && ready && yt.getCurrentTime() > 4) { yt.seekTo(0); return; }
-  if (pos + by >= queue.length && saved.repeat === 'off' && ended) return;
+  if (ended && saved.repeat === 'one') { seek(0); resume(); return; }
+  if (by < 0 && at > 4) { seek(0); return; }
+  if (pos + by >= queue.length && saved.repeat === 'off' && ended) { wanted = false; return; }
   pos = (pos + by + queue.length) % queue.length;
   load();
 }
 function toggle() {
-  if (!ready) return;
-  if (yt.getPlayerState() === 1 || moving) { wanted = false; yt.pauseVideo(); } else if (wanted) yt.playVideo(); else if (yt.getCurrentTime() > 0) { wanted = true; yt.playVideo(); } else load();
+  wanted = !playing;
+  if (playing) return pause();
+  if (!counted) count();
+  resume();
 }
 function like(key) {
   saved.liked = saved.liked.includes(key) ? saved.liked.filter(k => k !== key) : [key, ...saved.liked];
@@ -192,51 +255,119 @@ function toast(text) {
 function mark() {
   shown.queue = queue.slice(pos + 1, pos + 31);
   $('queue').innerHTML = shown.queue.map((s, i) => `<div class="row"><button class="pick" data-jump="${pos + 1 + i}"><img src="${s.art}" alt="" loading="lazy"><span><b>${esc(s.t)}</b><small>${esc(s.a)}</small></span></button></div>`).join('') || '<p class="quiet" style="padding:0 8px">Nothing queued. Play a list to fill this.</p>';
-  document.querySelectorAll('[data-key]').forEach(r => r.classList.toggle('on', r.dataset.key === current()?.yt));
+  const same = [...document.querySelectorAll('#view [data-key]')].filter(r => r.dataset.key === current()?.key), exact = same.find(r => r.dataset.id === current().s);
+  document.querySelectorAll('.row.on').forEach(r => r.classList.remove('on'));
+  (exact || same[0])?.classList.add('on');
   document.querySelectorAll('[data-like]').forEach(b => b.setAttribute('aria-pressed', saved.liked.includes(b.dataset.like)));
   $('shuffle').setAttribute('aria-pressed', saved.shuffle);
   $('repeat').setAttribute('aria-pressed', saved.repeat !== 'off');
   $('repeat').lastChild.textContent = saved.repeat === 'one' ? '1' : '';
 }
 
-// ---- YouTube player
-function onYouTubeIframeAPIReady() {
-  yt = new YT.Player('yt', { width: '100%', height: '100%', videoId: current().yt, playerVars: { playsinline: 1, rel: 0 }, events: {
-    onReady() { ready = true; yt.setVolume(saved.vol); if (wanted) yt.loadVideoById(current().yt); },
-    onStateChange({ data }) {
-      drawPlay(data === 1 || data === 3);
-      if (data === 1) { misses = 0; wanted = true; $('toast').classList.remove('show'); }
-      if (data === 0) skip(1, true);
-    },
-    onError() {
-      toast(`YouTube won't play "${current().t}" here. Skipping it.`);
-      if (++misses < 5) setTimeout(() => skip(1), 1500);
-    },
-  } });
+// ---- Two players behind one set of controls: SoundCloud's own player, and a plain one for your files
+const audio = new Audio();
+let sc, ready = false, loading = false, source = 'sc', playing = false, at = 0, len = 0, fileUrl;
+const scUrl = s => `https://soundcloud.com/${s.sc}`;
+const look = { show_artwork: false, hide_related: true, show_comments: false, show_teaser: false, show_reposts: false };
+const seconds = l => l ? l.split(':').reduce((m, s) => m * 60 + +s, 0) : 0;
+function cue(s, play) {
+  const file = files.get(s.key);
+  source = file ? 'file' : 'sc';
+  at = 0; len = seconds(s.l);
+  drawPlay(false);
+  ask(false);
+  $('wave').hidden = true;
+  $('credit').textContent = file ? 'Playing your own file' : 'Song from SoundCloud';
+  file ? $('credit').removeAttribute('href') : $('credit').href = scUrl(s);
+  if (file) {
+    if (ready) sc.pause();
+    URL.revokeObjectURL(fileUrl);
+    audio.src = fileUrl = URL.createObjectURL(file);
+    if (navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata({ title: s.t, artist: s.a, artwork: [{ src: new URL(s.art, location).href }] });
+    if (play) resume();
+  } else {
+    audio.pause();
+    loading = true;   // until READY, SoundCloud still reports the previous song
+    if (ready) sc.load(scUrl(s), { ...look, auto_play: play, callback: arrived });
+  }
 }
-function drawPlay(playing) {
-  $('play').innerHTML = icon(playing ? 'pause' : 'play');
-  $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
+function arrived() {
+  loading = false;
+  sc.setVolume(saved.vol);
+  const s = current();
+  sc.getCurrentSound(async x => {
+    try {
+      const { samples } = await (await fetch(x.waveform_url)).json();
+      if (s === current() && source === 'sc') drawWave(samples);
+    } catch { }
+  });
 }
-// While an ad runs YouTube reports "not started", but the time still moves.
-let dragging = false, moving = false, last = 0, ad = false;
+// The song's real loudness, cut out of a bar that fills up as it plays
+function drawWave(samples) {
+  const n = 60, size = samples.length / n, top = Math.max(...samples) || 1;
+  const bars = Array.from({ length: n }, (_, i) => {
+    const h = Math.max(4, samples.slice(i * size, (i + 1) * size).reduce((m, v) => m + v, 0) / size / top * 100);
+    return `<rect x='${i * 5}' y='${(100 - h) / 2}' width='3' height='${h}' rx='1.5'/>`;
+  }).join('');
+  const w = $('wave');
+  w.style.mask = w.style.webkitMask = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 298 100' preserveAspectRatio='none'>${bars}</svg>`)}") 0 0 / 100% 100%`;
+  w.hidden = false;
+}
+const resume = () => source === 'file' ? audio.play().catch(() => { }) : ready && sc.play();
+const pause = () => source === 'file' ? audio.pause() : sc.pause();
+const seek = s => { at = s; source === 'file' ? audio.currentTime = s : ready && sc.seekTo(s * 1000); };
+function drawPlay(on) {
+  playing = on;
+  document.body.classList.toggle('playing', on);
+  $('play').innerHTML = icon(on ? 'pause' : 'play');
+  $('play').setAttribute('aria-label', on ? 'Pause' : 'Play');
+}
+function began() { drawPlay(true); wanted = true; misses = 0; $('toast').classList.remove('show'); ask(false); if (!counted) count(); }
+function failed() {
+  toast(`"${current().t}" won't play right now. Skipping it.`);
+  if (++misses < 5) setTimeout(() => skip(1), 1500);
+}
+audio.onplay = began;
+audio.onpause = () => { if (source === 'file') drawPlay(false); };
+audio.onended = () => skip(1, true);
+audio.onerror = () => { if (source === 'file') failed(); };
+audio.ontimeupdate = () => { if (source === 'file') { at = audio.currentTime; len = audio.duration || len; } };
+navigator.mediaSession?.setActionHandler('nexttrack', () => skip(1));
+navigator.mediaSession?.setActionHandler('previoustrack', () => skip(-1));
+
+function connect() {
+  const first = canPlay(current()) && current().sc ? current() : SONGS.mine.find(s => s.sc);
+  $('sc').src = `https://w.soundcloud.com/player/?${new URLSearchParams({ url: scUrl(first), ...look })}`;
+  if (!window.SC) return;
+  sc = SC.Widget('sc');
+  const E = SC.Widget.Events, on = (e, f) => sc.bind(e, d => { if (source === 'sc' && !loading) f(d); });
+  sc.bind(E.READY, () => {
+    if (ready) return;
+    ready = true;
+    arrived();
+    if (source === 'sc' && (wanted || current() !== first)) cue(current(), wanted);
+  });
+  on(E.PLAY, () => { began(); sc.getDuration(ms => { if (ms && source === 'sc') len = ms / 1000; }); });
+  on(E.PAUSE, () => drawPlay(false));
+  on(E.PLAY_PROGRESS, d => { at = d.currentPosition / 1000; });
+  on(E.FINISH, () => { drawPlay(false); skip(1, true); });
+  on(E.ERROR, failed);
+}
+let dragging = false;
 setInterval(() => {
-  if (!ready || dragging) return;
-  const at = yt.getCurrentTime() || 0, end = yt.getDuration() || 0, was = ad;
-  moving = at > last;
-  last = at;
-  ad = moving && yt.getPlayerState() === -1;
-  $('seek').disabled = ad;
-  if (ad !== was) drawPlay(ad || [1, 3].includes(yt.getPlayerState()));
-  $('seek').max = end || 1;
+  if (dragging) return;
+  $('seek').max = len || 1;
   $('seek').value = at;
-  $('at').textContent = ad ? 'Ad' : clock(at);
-  $('end').textContent = clock(end);
-}, 500);
+  $('at').textContent = clock(at);
+  $('end').textContent = clock(len);
+  $('wave').style.setProperty('--done', `${len ? at / len * 100 : 0}%`);
+}, 400);
 $('seek').oninput = () => { dragging = true; $('at').textContent = clock($('seek').value); };
-$('seek').onchange = () => { dragging = false; if (ready) yt.seekTo(+$('seek').value, true); };
+$('seek').onchange = () => { dragging = false; seek(+$('seek').value); };
+$('wave').onclick = e => seek(e.offsetX / $('wave').offsetWidth * len);
 $('vol').value = saved.vol;
-$('vol').oninput = () => { saved.vol = +$('vol').value; save(); if (ready) yt.setVolume(saved.vol); };
+audio.volume = saved.vol / 100;
+$('vol').oninput = () => { saved.vol = +$('vol').value; save(); audio.volume = saved.vol / 100; if (ready) sc.setVolume(saved.vol); };
 
 // ---- Taps and keys
 $('play').onclick = toggle;
@@ -255,9 +386,11 @@ document.addEventListener('click', e => {
   if (d.like) like(d.like);
   else if (d.play) { const [g, i] = d.play.split(':'); start(shown[g], shown[g][i]); }
   else if (d.jump) { pos = +d.jump; load(); }
-  else if (d.all) { const s = lists[d.all].get(); saved.shuffle = false; start(s, s.find(x => x.yt)); }
-  else if (d.mix) { const s = lists[d.mix].get().filter(x => x.yt); saved.shuffle = true; start(s, s[Math.floor(Math.random() * s.length)]); }
-  else if (d.card) { const s = dealt[d.card]; +d.card !== front ? spin(+d.card) : s.yt ? start(dealt, s) : toast('This one is not on YouTube here'); }
+  else if (d.all) { const s = lists[d.all].get(); saved.shuffle = false; start(s, s.find(canPlay)); }
+  else if (d.mix) { const s = lists[d.mix].get().filter(canPlay); saved.shuffle = true; start(s, s[Math.floor(Math.random() * s.length)]); }
+  else if (d.card) { const s = dealt[d.card]; +d.card !== front ? spin(+d.card) : canPlay(s) ? start(dealt, s) : askFile(s.key); }
+  else if ('add' in d) askFile(d.add);
+  else if (d.drop) { files.delete(d.drop); store('readwrite', o => o.delete(d.drop)); drawLists(); open(); }
 });
 addEventListener('keydown', e => {
   if (e.target.matches('input, button, a')) return;
@@ -268,8 +401,12 @@ addEventListener('keydown', e => {
 addEventListener('hashchange', open);
 addEventListener('resize', () => { if (deck?.isConnected) { deck.scrollLeft = front * step(); pose(); } });
 
-queue = SONGS.mine.filter(s => s.yt);
-pos = Math.max(0, queue.findIndex(s => s.key === saved.recent[0]));
-drawLists();
-load(false);
-open();
+(async () => {
+  try { (await store('readonly', o => o.getAll())).forEach(keep); } catch { }
+  queue = SONGS.mine.filter(canPlay);
+  pos = Math.max(0, queue.findIndex(s => s.key === saved.recent[0]));
+  drawLists();
+  load(false);
+  open();
+  connect();
+})();
