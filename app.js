@@ -281,6 +281,7 @@ function cue(s, play) {
   source = file ? 'file' : 'sc';
   active = next; soundId = null; fresh = true;
   if (file) {
+    document.body.classList.remove('waiting');
     URL.revokeObjectURL(fileUrl);
     audio.src = fileUrl = URL.createObjectURL(file);
     if (navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata({ title: s.t, artist: s.a, artwork: [{ src: new URL(s.art, location).href }] });
@@ -365,24 +366,31 @@ function primed(p) {
   p.usable = p.primed = true;
   p.done();
   if (p === players.get('fakemink')) { p.frame.classList.add('long'); list(p); }   // the list only loads as far as it can be seen, so make it tall
-  if (p === active) { document.body.classList.remove('waiting'); if (wanted) toast('Ready. Tap play'); }
+  if (p === active) { go(); if (iphone && wanted) toast('Ready. Tap play'); }
 }
-// Read which songs a page holds. The long list grows for a few seconds
-function list(p, still = 0) {
+// Read which songs a page holds. The long list grows for a while but can stop once a song plays. Choosing its last song
+// (and stopping it at once, so nothing is heard) makes it load the next part
+const own = [...byKey.values()].filter(s => s.sc && pageOf(s) === 'fakemink');
+function list(p, tries = 0) {
+  p.busy = true;
   p.w.getSounds(all => {
-    const before = p.songs.size;
     all.forEach((x, i) => x.permalink_url && p.songs.set(x.permalink_url.replace('https://soundcloud.com/', ''), { i, id: x.id, wave: x.waveform_url, len: x.duration / 1000 }));
-    if (p === active && !soundId) go();
-    still = p.songs.size === before ? still + 1 : 0;
-    if (p.frame.classList.contains('long') && still < 6) setTimeout(list, 1000, p, still);
-    else if (p === active && !soundId && wanted) failed();
+    const waiting = p === active && !soundId;
+    if (waiting) go();
+    if (p.frame.classList.contains('long') && tries < 60 && !own.every(s => p.songs.has(s.sc))) {
+      if (p.size === all.length && (idle(p) || !soundId)) { p.w.skip(all.length - 1); p.w.pause(); p.on = all.length - 1; }
+      p.size = all.length;
+      setTimeout(list, 600, p, tries + 1);
+      return;
+    }
+    p.busy = false;
+    if (waiting && !soundId && wanted) failed();
   });
-}
-// Play the current song on its page, if the page has it yet
+}// Play the current song on its page, if the page has it yet
 function go() {
   const p = active, x = p.songs.get(current().sc);
-  document.body.classList.toggle('waiting', !p.primed);
-  if (!x) return;
+  document.body.classList.toggle('waiting', !p.primed || (!x && wanted));
+  if (!x) { if (p.usable === true && !p.busy) list(p); return; }
   if (soundId !== x.id) { soundId = x.id; len = x.len; drawWave(x.wave); }
   if (!wanted || !p.primed) return;
   p.on === x.i ? p.w.play() : p.w.skip(x.i);
