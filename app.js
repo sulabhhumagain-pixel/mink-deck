@@ -108,6 +108,7 @@ const pages = {
     $('view').innerHTML = `<h1>Good ${h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'}</h1>
       <div class="tiles">${['mine', 'liked', 'mink', ...albums.slice(0, 3)].map(id => `<a class="tile" href="#${id}">${art(lists[id])}${esc(lists[id].name)}</a>`).join('')}</div>
       ${deckHtml()}
+      <div class="actions" id="tilt"${askTilt ? '' : ' hidden'}><button class="btn" data-tilt>Turn on tilt</button></div>
       ${shelf('Recently played', songCards(recent.slice(0, 12), 'recent'))}
       ${shelf('On repeat', songCards(lists.repeat.get().slice(0, 12), 'repeat'))}
       ${shelf('Newest from fakemink', songCards(SONGS.mink.filter(canPlay).slice(0, 12), 'new'))}
@@ -179,7 +180,8 @@ function pose() {
   const w = step(), at = deck.scrollLeft / w, mid = Math.max(0, Math.min(dealt.length - 1, Math.round(at)));
   for (let i = Math.max(0, mid - 7); i <= Math.min(dealt.length - 1, mid + 7); i++) {
     const d = i - at, near = Math.max(-1, Math.min(1, d)), far = Math.min(5, Math.abs(d)), li = deck.children[i];
-    li.firstChild.style.transform = `perspective(1000px) translateX(${near * w * .42}px) translateZ(${50 - far * 75}px) rotateY(${near * -50}deg)`;
+    li.firstChild.style.transform = `perspective(900px) translateX(${near * w * .42}px) translateZ(${70 - far * 95}px) rotateY(calc(${near * -52}deg + var(--x, 0) * 16deg)) rotateX(calc(var(--y, 0) * -12deg))`;
+    li.style.setProperty('--turn', d);
     li.style.zIndex = 100 - Math.round(far * 10);
   }
   document.documentElement.style.setProperty('--slide', `${-deck.scrollLeft * .5}px`);
@@ -187,6 +189,47 @@ function pose() {
   front = mid;
   $('front').innerHTML = `<b>${esc(dealt[mid].t)}</b><br><small>${esc(dealt[mid].a)}</small>`;
 }
+
+// ---- Light: --x and --y run from -1 to 1 and move the foil, the panels and the covers.
+// They follow the mouse, the phone's tilt, or the scrolling when neither is there
+const lit = { x: 0, y: 0, toX: 0, toY: 0 };
+const unit = v => Math.max(-1, Math.min(1, v));
+function shine(x, y) {
+  if (calm || Math.abs(x - lit.toX) + Math.abs(y - lit.toY) < .02) return;   // a hand is never quite still
+  lit.toX = unit(x); lit.toY = unit(y);
+  lit.frame ??= requestAnimationFrame(glide);
+}
+function glide() {
+  lit.x += (lit.toX - lit.x) * .14; lit.y += (lit.toY - lit.y) * .14;
+  document.querySelectorAll('.floor, .slab, .hover, h1').forEach(e => { e.style.setProperty('--x', lit.x.toFixed(3)); e.style.setProperty('--y', lit.y.toFixed(3)); });
+  lit.frame = Math.abs(lit.toX - lit.x) + Math.abs(lit.toY - lit.y) > .004 ? requestAnimationFrame(glide) : null;
+}
+let level, askTilt = !calm && matchMedia('(pointer: coarse)').matches && !!window.DeviceOrientationEvent?.requestPermission;   // only an iPhone asks first
+function onTilt(e) {
+  if (e.gamma == null) return;
+  level ??= { x: e.gamma, y: e.beta };
+  level.x += (e.gamma - level.x) * .01; level.y += (e.beta - level.y) * .01;   // however it is held slowly becomes the middle
+  shine((e.gamma - level.x) / 22, (e.beta - level.y) / 22);
+}
+async function tilt() {
+  try {
+    if (askTilt && await DeviceOrientationEvent.requestPermission() !== 'granted') return toast('Tilt is off. Close and reopen Safari to be asked again');
+  } catch { return; }   // needs a tap first: the button stays
+  askTilt = false; saved.tilt = true; save();
+  addEventListener('deviceorientation', onTilt);
+  $('tilt')?.setAttribute('hidden', '');
+}
+if (!askTilt || saved.tilt) tilt();
+addEventListener('pointermove', e => {
+  if (e.pointerType !== 'mouse') return;
+  shine(e.clientX / innerWidth * 2 - 1, e.clientY / innerHeight * 2 - 1);
+  const card = e.target.closest?.('.card, .tile');
+  if (!card || calm) return;
+  const r = card.getBoundingClientRect();
+  card.style.setProperty('--x', unit((e.clientX - r.left) / r.width * 2 - 1).toFixed(2));
+  card.style.setProperty('--y', unit((e.clientY - r.top) / r.height * 2 - 1).toFixed(2));
+});
+addEventListener('scroll', () => { if (!level) shine(Math.sin(scrollY / 260), Math.cos(scrollY / 340) - 1); }, { passive: true });
 
 // ---- Queue
 let queue = [], pos = 0, wanted = false, misses = 0, nudge;
@@ -209,7 +252,8 @@ function load(play = true) {
   cue(s, play);
   counted = false;
   if (play) count();
-  if (deck?.isConnected && dealt.includes(s)) spin(dealt.indexOf(s));
+  if (play && !calm) $('face').animate([{ clipPath: 'inset(100% -60px -60px)', filter: 'brightness(4)' }, { clipPath: 'inset(-60px)', filter: 'none' }], { duration: 600, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+  if (play && deck?.isConnected && dealt.includes(s)) spin(dealt.indexOf(s));
   mark();
 }
 // Remember a song once per play, and help if the browser blocks the start
@@ -304,9 +348,10 @@ async function drawWave(url) {
   try {
     const { samples } = await (await fetch(url)).json();
     if (s !== current() || source !== 'sc') return;
-    const size = samples.length / n, top = Math.max(...samples) || 1;
-    const bars = Array.from({ length: n }, (_, i) => {
-      const h = Math.max(4, samples.slice(i * size, (i + 1) * size).reduce((m, v) => m + v, 0) / size / top * 100);
+    const size = samples.length / n, loud = Array.from({ length: n }, (_, i) => samples.slice(i * size, (i + 1) * size).reduce((m, v) => m + v, 0) / size);
+    const low = Math.min(...loud), range = Math.max(...loud) - low || 1;   // loud songs are nearly flat, so stretch the difference
+    const bars = loud.map((v, i) => {
+      const h = 14 + (v - low) / range * 86;
       return `<rect x='${i * 5}' y='${(100 - h) / 2}' width='3' height='${h}' rx='1.5'/>`;
     }).join('');
     const w = $('wave');
@@ -393,7 +438,8 @@ function list(p, tries = 0) {
     p.busy = false;
     if (waiting && !soundId && wanted) failed();
   });
-}// Play the current song on its page, if the page has it yet
+}
+// Play the current song on its page, if the page has it yet
 function go() {
   const p = active, x = p.songs.get(current().sc);
   document.body.classList.toggle('waiting', !p.primed || (!x && wanted));
@@ -417,7 +463,8 @@ async function connect() {
   if (active) await active.usable;   // the current song goes first, so the first tap works as early as possible
   await page('fakemink').usable;
   if (iphone) for (const s of SONGS.mine) if (s.sc) page(pageOf(s));
-}let dragging = false;
+}
+let dragging = false;
 setInterval(() => {
   if (dragging) return;
   $('seek').max = len || 1;
@@ -454,6 +501,7 @@ document.addEventListener('click', e => {
   else if (d.mix) { const s = lists[d.mix].get().filter(canPlay); saved.shuffle = true; start(s, s[Math.floor(Math.random() * s.length)]); }
   else if (d.card) { const s = dealt[d.card]; +d.card !== front ? spin(+d.card) : canPlay(s) ? start(dealt, s) : askFile(s.key); }
   else if ('add' in d) askFile(d.add);
+  else if ('tilt' in d) tilt();
   else if (d.drop) { files.delete(d.drop); store('readwrite', o => o.delete(d.drop)); drawLists(); open(); }
 });
 addEventListener('keydown', e => {
