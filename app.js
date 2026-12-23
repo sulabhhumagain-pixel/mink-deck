@@ -73,7 +73,7 @@ $('add').onchange = async () => {
     toast(n === 1 ? 'Song added to this device' : `${n} songs added to this device`);
   } catch { toast(n ? `Added ${n}, then ran out of space` : 'Could not save that file on this device'); }
   $('add').value = '';
-  drawLists(); open();
+  drawLists(); redraw();
 };
 const askFile = key => { addTo = key; $('add').multiple = !key; $('add').click(); };
 
@@ -82,6 +82,8 @@ const art = l => l.icon ? `<span class="art">${icon(l.icon)}</span>` : `<img cla
 const about = l => `${l.album ? 'Album' : 'Playlist'} · ${l.get().length} ${l.get().length === 1 ? 'song' : 'songs'}`;
 const heart = s => `<button class="like" data-like="${esc(s.key)}" aria-pressed="${saved.liked.includes(s.key)}" aria-label="Like ${esc(s.t)}">${icon('heart')}</button>`;
 
+const loose = s => s.normalize('NFD').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '');   // "SHOTTAS" finds "Shotta's."
+let typed = '';
 let shown = {};   // group name -> songs on screen, so a tap knows which list to queue
 function row(s, i, group) {
   const inner = `<img src="${s.art}" alt="" loading="lazy"><span><b>${esc(s.t)}</b><small>${esc(s.a)}</small></span>`;
@@ -117,10 +119,12 @@ const pages = {
   },
   search() {
     $('view').innerHTML = `<h1>Search</h1><input id="find" type="search" placeholder="Songs, artists or albums" aria-label="Search" autocomplete="off"><div id="found"></div>`;
-    const all = [...byKey.values()];
+    const all = [...byKey.values()].map(s => [loose(`${s.t} ${s.a} ${s.r}`), s]);
+    $('find').value = typed;
     const run = () => {
-      const q = $('find').value.trim().toLowerCase();
-      const hits = q && all.filter(s => `${s.t} ${s.a} ${s.r}`.toLowerCase().includes(q));
+      typed = $('find').value;
+      const q = typed.trim(), words = loose(q).split(/\s+/).filter(Boolean);
+      const hits = words.length ? all.filter(([text]) => words.every(w => text.includes(w))).map(([, s]) => s) : [];
       $('found').innerHTML = !q ? shelf('Browse', listCards(library.filter(id => lists[id].get().length)))
         : hits.length ? rows(hits, 'found') : '<p class="quiet">No song matches that. Try fewer letters.</p>';
       mark();
@@ -135,7 +139,7 @@ const pages = {
   list(id) {
     const l = lists[id], songs = l.get(), can = songs.filter(canPlay).length;
     if (!songs.length) {
-      $('view').innerHTML = `<h1>${esc(l.name)}</h1><p class="quiet">${id === 'liked' ? 'Tap the heart on a song and it shows up here.' : id === 'files' ? 'Add MP3 or M4A files you own. They play with no ads, even offline. Name them "Artist - Title" and they replace the matching song.' : 'Play a few songs and they show up here.'}</p><div class="actions">${id === 'files' ? '<button class="btn hot" data-add="">Add my files</button>' : '<a class="btn hot" href="#mine">Open My songs</a>'}</div>`;
+      $('view').innerHTML = `<h1>${esc(l.name)}</h1><p class="quiet">${id === 'liked' ? 'Tap the heart on a song and it shows up here.' : id === 'files' ? 'Add MP3 or M4A files you own. They play with no ads. Name them "Artist - Title" and they replace the matching song.' : 'Play a few songs and they show up here.'}</p><div class="actions">${id === 'files' ? '<button class="btn hot" data-add="">Add my files</button>' : '<a class="btn hot" href="#mine">Open My songs</a>'}</div>`;
       return;
     }
     $('view').innerHTML = `<div><h1>${esc(l.name)}</h1><p class="quiet">${about(l)}${can < songs.length ? `, ${can} ready to play. Tap a grey one to add your own file.` : ''}</p></div>
@@ -145,6 +149,7 @@ const pages = {
     deal(songs, 0);
   },
 };
+const redraw = () => { const top = [$('view').scrollTop, scrollY]; open(); $('view').scrollTop = top[0]; scrollTo(0, top[1]); };
 function open() {
   const asked = location.hash.startsWith('#song-') && byKey.get(decodeURIComponent(location.hash.slice(6)));   // a link from the Home Screen widget
   if (asked) {
@@ -232,18 +237,24 @@ addEventListener('pointermove', e => {
 addEventListener('scroll', () => { if (!level) shine(Math.sin(scrollY / 260), Math.cos(scrollY / 340) - 1); }, { passive: true });
 
 // ---- Queue
-let queue = [], pos = 0, wanted = false, misses = 0, nudge;
+let queue = [], order = [], pos = 0,   // order: the list before shuffling
+   wanted = false, misses = 0, nudge;
 const current = () => queue[pos];
 const mix = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-function start(songs, first) {
-  const can = songs.filter(canPlay);
-  if (!can.length) return;
-  queue = saved.shuffle ? [first, ...mix(can.filter(s => s !== first))] : can;
+function line(songs, first) {
+  order = songs;
+  queue = saved.shuffle ? [first, ...mix(songs.filter(s => s !== first))] : songs;
   pos = queue.indexOf(first);
+}
+function start(songs, first) {
+  if (!first) return;
+  if (!canPlay(first)) return askFile(first.key);
+  line(songs.filter(canPlay), first);
   load();
 }
 function load(play = true) {
   const s = current();
+  if (!canPlay(s)) return toast('That file was removed from this device');
   wanted = play;
   $('cover').src = $('big').src = s.art;
   $('title').textContent = $('name').textContent = s.t;
@@ -271,7 +282,7 @@ function help(again) {
   clearTimeout(nudge);
   nudge = setTimeout(() => {
     if (!wanted || at > 0) return;
-    if (source === 'file') return;
+    if (source === 'file' || !active.open) return;   // the iPhone is still waiting for a tap: our own play button does it
     if (again) return ask(true);
     active.w.play();
     help(true);
@@ -279,7 +290,7 @@ function help(again) {
 }
 const ask = on => { players.forEach(p => p.frame.classList.toggle('front', p === active)); $('engine').classList.toggle('ask', on); $('engine').inert = !on; };
 function skip(by, ended) {
-  if (ended && saved.repeat === 'one') { cue(current(), true); return; }
+  if (ended && saved.repeat === 'one') return load();
   if (by < 0 && at > 4) { seek(0); return; }
   if (pos + by >= queue.length && saved.repeat === 'off' && ended) { wanted = false; return; }
   pos = (pos + by + queue.length) % queue.length;
@@ -330,7 +341,7 @@ function cue(s, play) {
   const next = file ? null : page(pageOf(s));
   if (active && active !== next) active.w.pause();
   source = file ? 'file' : 'sc';
-  active = next; soundId = null; fresh = true;
+  active = next; soundId = null; fresh = true; from = 0; held = false;
   if (file) {
     document.body.classList.remove('waiting');
     URL.revokeObjectURL(fileUrl);
@@ -360,8 +371,8 @@ async function drawWave(url) {
   } catch { }
 }
 const resume = () => source === 'file' ? audio.play().catch(() => { }) : go();
-const pause = () => source === 'file' ? audio.pause() : active.w.pause();
-const seek = s => { at = s; source === 'file' ? audio.currentTime = s : active.w.seekTo(s * 1000); };
+const pause = () => { held = true; source === 'file' ? audio.pause() : active.w.pause(); };
+const seek = s => { at = s; if (source === 'file') audio.currentTime = s; else if (fresh) from = s; else active?.w.seekTo(s * 1000); };
 function drawPlay(on) {
   playing = on;
   document.body.classList.toggle('playing', on);
@@ -370,8 +381,10 @@ function drawPlay(on) {
 }
 function began() { drawPlay(true); misses = 0; $('toast').classList.remove('show'); ask(false); }
 function failed() {
-  toast(`"${current().t}" won't play right now. Skipping it.`);
-  if (++misses < 5) setTimeout(() => skip(1), 1500);
+  const s = current(), stop = ++misses >= 5 || queue.length < 2;
+  toast(`"${s.t}" won't play right now.${stop ? '' : ' Skipping it.'}`);
+  if (stop) { wanted = false; misses = 0; document.body.classList.remove('waiting'); return; }
+  setTimeout(() => { if (current() === s && wanted) skip(1); }, 1500);   // unless another song was picked meanwhile
 }
 audio.onplay = began;
 audio.onpause = () => { if (source === 'file') drawPlay(false); };
@@ -385,11 +398,13 @@ navigator.mediaSession?.setActionHandler('previoustrack', () => skip(-1));
 // and a reload loses that. One page holds all of fakemink's own songs; every other song has a page of its own.
 const iphone = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const players = new Map();
+let from = 0, held = false;   // where to start the next song, and whether the app paused this one
 let active, soundId, fresh;   // page in use, the song expected from it, and whether that song starts from 0:00
 const idle = p => p !== active || !wanted;
 const pageOf = s => s.sc.startsWith('fakemink/') ? 'fakemink' : s.sc;
 function page(name) {
   if (players.has(name)) return players.get(name);
+  if (!window.SC) { toast('SoundCloud can\'t be reached. Check your internet or ad blocker'); return null; }
   const p = { songs: new Map(), used: new Set(), on: 0, ready: false, primed: !iphone, open: !iphone, frame: document.createElement('iframe') };
   players.set(name, p);
   p.frame.title = 'SoundCloud player';
@@ -406,9 +421,13 @@ function page(name) {
     if (iphone) { p.w.play(); setTimeout(primed, 6000, p); } else primed(p);   // blocked without a tap, but it fetches the song so the tap works at once
     if (name !== 'fakemink') list(p);
   });
-  p.w.bind(E.PLAY, d => { if (idle(p)) { if (p.primed) p.w.pause(); } else if (mine(d)) began(); });
+  p.w.bind(E.PLAY, d => { if (held && mine(d)) { held = false; wanted = true; }   // play pressed on the lock screen
+    if (idle(p)) { if (p.primed) p.w.pause(); } else if (mine(d)) began(); });
   p.w.bind(E.PAUSE, d => { primed(p); if (mine(d)) { drawPlay(false); if (iphone && wanted && !at) p.open = false; } });   // refused: unlock again on the next tap
-  p.w.bind(E.PLAY_PROGRESS, d => { if (mine(d) && !fresh) at = d.currentPosition / 1000; if (idle(p)) p.w.pause(); });
+  p.w.bind(E.PLAY_PROGRESS, d => {
+    if (mine(d) && !fresh && from) { p.w.seekTo(from * 1000); from = 0; }
+    else if (mine(d) && !fresh) at = d.currentPosition / 1000;
+    if (idle(p)) p.w.pause(); });
   p.w.bind(E.FINISH, d => { p.on = -1; if (mine(d)) { drawPlay(false); p.w.pause(); skip(1, true); } });
   p.w.bind(E.ERROR, () => { if (p === active && wanted) failed(); });
   return p;
@@ -441,7 +460,9 @@ function list(p, tries = 0) {
 }
 // Play the current song on its page, if the page has it yet
 function go() {
-  const p = active, x = p.songs.get(current().sc);
+  const p = active;
+  if (!p) return;
+  const x = p.songs.get(current().sc);
   document.body.classList.toggle('waiting', !p.primed || (!x && wanted));
   if (!x) { if (p.usable === true && !p.busy) list(p); return; }
   if (soundId !== x.id) { soundId = x.id; len = x.len; drawWave(x.wave); }
@@ -487,11 +508,12 @@ $('prev').onclick = () => skip(-1);
 $('repeat').onclick = () => { saved.repeat = { off: 'all', all: 'one', one: 'off' }[saved.repeat]; save(); mark(); toast({ off: 'Repeat off', all: 'Repeating the list', one: 'Repeating this song' }[saved.repeat]); };
 $('shuffle').onclick = () => {
   saved.shuffle = !saved.shuffle;
-  if (saved.shuffle) queue = [...queue.slice(0, pos + 1), ...mix(queue.slice(pos + 1))];
+  line(order, current());
   save(); mark(); toast(saved.shuffle ? 'Shuffle on' : 'Shuffle off');
 };
 document.addEventListener('click', e => {
   const b = e.target.closest('button');
+  if (e.detail) e.target.closest('button, a')?.blur();   // after a click, space means pause again, not "press that button again"
   if (!b) return;
   const d = b.dataset;
   if (d.like) like(d.like);
@@ -502,10 +524,15 @@ document.addEventListener('click', e => {
   else if (d.card) { const s = dealt[d.card]; +d.card !== front ? spin(+d.card) : canPlay(s) ? start(dealt, s) : askFile(s.key); }
   else if ('add' in d) askFile(d.add);
   else if ('tilt' in d) tilt();
-  else if (d.drop) { files.delete(d.drop); store('readwrite', o => o.delete(d.drop)); drawLists(); open(); }
+  else if (d.drop) {
+    files.delete(d.drop); store('readwrite', o => o.delete(d.drop));
+    const now = current(), kept = s => s === now || canPlay(s);
+    queue = queue.filter(kept); order = order.filter(kept); pos = queue.indexOf(now);
+    drawLists(); redraw();
+  }
 });
 addEventListener('keydown', e => {
-  if (e.target.matches('input, button, a')) return;
+  if (e.altKey || e.ctrlKey || e.metaKey || e.target.matches('input, button, a')) return;
   if (e.key === ' ') { e.preventDefault(); toggle(); }
   if (e.key === 'ArrowRight') skip(1);
   if (e.key === 'ArrowLeft') skip(-1);
@@ -515,8 +542,8 @@ addEventListener('resize', () => { if (deck?.isConnected) { deck.scrollLeft = fr
 
 (async () => {
   try { (await store('readonly', o => o.getAll())).forEach(keep); } catch { }
-  queue = SONGS.mine.filter(canPlay);
-  pos = Math.max(0, queue.findIndex(s => s.key === saved.recent[0]));
+  const songs = SONGS.mine.filter(canPlay);
+  line(songs, songs.find(s => s.key === saved.recent[0]) || songs[0]);
   drawLists();
   open();
   if (!wanted) load(false);
