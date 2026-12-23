@@ -162,7 +162,7 @@ function load(play = true) {
     drawLists();
     // iPhones can refuse the very first start unless the video itself is tapped.
     clearTimeout(nudge);
-    nudge = setTimeout(() => { if (wanted && ready && ![1, 3].includes(yt.getPlayerState())) toast('Tap the video once to start'); }, 2500);
+    nudge = setTimeout(() => { if (wanted && ready && !moving && ![1, 3].includes(yt.getPlayerState())) toast('Tap the video once to start'); }, 2500);
   }
   if (deck?.isConnected && dealt.includes(s)) spin(dealt.indexOf(s));
   mark();
@@ -176,7 +176,7 @@ function skip(by, ended) {
 }
 function toggle() {
   if (!ready) return;
-  if (yt.getPlayerState() === 1) { wanted = false; yt.pauseVideo(); } else if (wanted) yt.playVideo(); else if (yt.getCurrentTime() > 0) { wanted = true; yt.playVideo(); } else load();
+  if (yt.getPlayerState() === 1 || moving) { wanted = false; yt.pauseVideo(); } else if (wanted) yt.playVideo(); else if (yt.getCurrentTime() > 0) { wanted = true; yt.playVideo(); } else load();
 }
 function like(key) {
   saved.liked = saved.liked.includes(key) ? saved.liked.filter(k => k !== key) : [key, ...saved.liked];
@@ -204,9 +204,7 @@ function onYouTubeIframeAPIReady() {
   yt = new YT.Player('yt', { width: '100%', height: '100%', videoId: current().yt, playerVars: { playsinline: 1, rel: 0 }, events: {
     onReady() { ready = true; yt.setVolume(saved.vol); if (wanted) yt.loadVideoById(current().yt); },
     onStateChange({ data }) {
-      const playing = data === 1 || data === 3;
-      $('play').innerHTML = icon(playing ? 'pause' : 'play');
-      $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
+      drawPlay(data === 1 || data === 3);
       if (data === 1) { misses = 0; wanted = true; $('toast').classList.remove('show'); }
       if (data === 0) skip(1, true);
     },
@@ -216,13 +214,23 @@ function onYouTubeIframeAPIReady() {
     },
   } });
 }
-let dragging = false;
+function drawPlay(playing) {
+  $('play').innerHTML = icon(playing ? 'pause' : 'play');
+  $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
+}
+// While an ad runs YouTube reports "not started", but the time still moves.
+let dragging = false, moving = false, last = 0, ad = false;
 setInterval(() => {
   if (!ready || dragging) return;
-  const at = yt.getCurrentTime() || 0, end = yt.getDuration() || 0;
+  const at = yt.getCurrentTime() || 0, end = yt.getDuration() || 0, was = ad;
+  moving = at > last;
+  last = at;
+  ad = moving && yt.getPlayerState() === -1;
+  $('seek').disabled = ad;
+  if (ad !== was) drawPlay(ad || [1, 3].includes(yt.getPlayerState()));
   $('seek').max = end || 1;
   $('seek').value = at;
-  $('at').textContent = clock(at);
+  $('at').textContent = ad ? 'Ad' : clock(at);
   $('end').textContent = clock(end);
 }, 500);
 $('seek').oninput = () => { dragging = true; $('at').textContent = clock($('seek').value); };
