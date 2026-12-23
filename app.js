@@ -214,22 +214,21 @@ function count() {
   saved.plays[key] = (saved.plays[key] || 0) + 1;
   save();
   drawLists();
-  help();
 }
-// No sound after 5 s: load the song once more, then show SoundCloud's own play button (a phone may insist on a tap there)
+// No sound after 6 s: try once more, then show SoundCloud's own play button (a phone may insist on a tap there)
 function help(again) {
   clearTimeout(nudge);
   nudge = setTimeout(() => {
     if (!wanted || at > 0) return;
-    if (source === 'file') return toast('Press play to start');
-    if (again || matchMedia('(pointer: coarse)').matches) return ask(true);
-    cue(current(), true);
+    if (source === 'file') return;
+    if (again) return ask(true);
+    active.w.play();
     help(true);
-  }, 5000);
+  }, 6000 / (again ? 2 : 1));
 }
-const ask = on => { $('engine').classList.toggle('ask', on); $('engine').inert = !on; };
+const ask = on => { players.forEach(p => p.frame.classList.toggle('front', p === active)); $('engine').classList.toggle('ask', on); $('engine').inert = !on; };
 function skip(by, ended) {
-  if (ended && saved.repeat === 'one') { seek(0); resume(); return; }
+  if (ended && saved.repeat === 'one') { cue(current(), true); return; }
   if (by < 0 && at > 4) { seek(0); return; }
   if (pos + by >= queue.length && saved.repeat === 'off' && ended) { wanted = false; return; }
   pos = (pos + by + queue.length) % queue.length;
@@ -266,63 +265,57 @@ function mark() {
 
 // ---- Two players behind one set of controls: SoundCloud's own player, and a plain one for your files
 const audio = new Audio();
-let sc, ready = false, loading = false, source = 'sc', playing = false, at = 0, len = 0, fileUrl;
-const scUrl = s => `https://soundcloud.com/${s.sc}`;
-const look = { show_artwork: false, hide_related: true, show_comments: false, show_teaser: false, show_reposts: false };
+let source = 'sc', playing = false, at = 0, len = 0, fileUrl;
+const scUrl = path => `https://soundcloud.com/${path}`;
 const seconds = l => l ? l.split(':').reduce((m, s) => m * 60 + +s, 0) : 0;
 function cue(s, play) {
   const file = files.get(s.key);
-  source = file ? 'file' : 'sc';
   at = 0; len = seconds(s.l);
   drawPlay(false);
   ask(false);
   $('wave').hidden = true;
   $('credit').textContent = file ? 'Playing your own file' : 'Song from SoundCloud';
-  file ? $('credit').removeAttribute('href') : $('credit').href = scUrl(s);
+  file ? $('credit').removeAttribute('href') : $('credit').href = scUrl(s.sc);
+  const next = file ? null : page(pageOf(s));
+  if (active && active !== next) active.w.pause();
+  source = file ? 'file' : 'sc';
+  active = next; soundId = null; fresh = true;
   if (file) {
-    if (ready) sc.pause();
     URL.revokeObjectURL(fileUrl);
     audio.src = fileUrl = URL.createObjectURL(file);
     if (navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata({ title: s.t, artist: s.a, artwork: [{ src: new URL(s.art, location).href }] });
     if (play) resume();
   } else {
     audio.pause();
-    loading = true;   // until READY, SoundCloud still reports the previous song
-    if (ready) sc.load(scUrl(s), { ...look, auto_play: play, callback: arrived });
+    go();
   }
 }
-function arrived() {
-  loading = false;
-  sc.setVolume(saved.vol);
-  const s = current();
-  sc.getCurrentSound(async x => {
-    try {
-      const { samples } = await (await fetch(x.waveform_url)).json();
-      if (s === current() && source === 'sc') drawWave(samples);
-    } catch { }
-  });
-}
 // The song's real loudness, cut out of a bar that fills up as it plays
-function drawWave(samples) {
-  const n = 60, size = samples.length / n, top = Math.max(...samples) || 1;
-  const bars = Array.from({ length: n }, (_, i) => {
-    const h = Math.max(4, samples.slice(i * size, (i + 1) * size).reduce((m, v) => m + v, 0) / size / top * 100);
-    return `<rect x='${i * 5}' y='${(100 - h) / 2}' width='3' height='${h}' rx='1.5'/>`;
-  }).join('');
-  const w = $('wave');
-  w.style.mask = w.style.webkitMask = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 298 100' preserveAspectRatio='none'>${bars}</svg>`)}") 0 0 / 100% 100%`;
-  w.hidden = false;
+async function drawWave(url) {
+  const s = current(), n = 60;
+  try {
+    const { samples } = await (await fetch(url)).json();
+    if (s !== current() || source !== 'sc') return;
+    const size = samples.length / n, top = Math.max(...samples) || 1;
+    const bars = Array.from({ length: n }, (_, i) => {
+      const h = Math.max(4, samples.slice(i * size, (i + 1) * size).reduce((m, v) => m + v, 0) / size / top * 100);
+      return `<rect x='${i * 5}' y='${(100 - h) / 2}' width='3' height='${h}' rx='1.5'/>`;
+    }).join('');
+    const w = $('wave');
+    w.style.mask = w.style.webkitMask = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 298 100' preserveAspectRatio='none'>${bars}</svg>`)}") 0 0 / 100% 100%`;
+    w.hidden = false;
+  } catch { }
 }
-const resume = () => source === 'file' ? audio.play().catch(() => { }) : ready && sc.play();
-const pause = () => source === 'file' ? audio.pause() : sc.pause();
-const seek = s => { at = s; source === 'file' ? audio.currentTime = s : ready && sc.seekTo(s * 1000); };
+const resume = () => source === 'file' ? audio.play().catch(() => { }) : go();
+const pause = () => source === 'file' ? audio.pause() : active.w.pause();
+const seek = s => { at = s; source === 'file' ? audio.currentTime = s : active.w.seekTo(s * 1000); };
 function drawPlay(on) {
   playing = on;
   document.body.classList.toggle('playing', on);
   $('play').innerHTML = icon(on ? 'pause' : 'play');
   $('play').setAttribute('aria-label', on ? 'Pause' : 'Play');
 }
-function began() { drawPlay(true); wanted = true; misses = 0; $('toast').classList.remove('show'); ask(false); if (!counted) count(); }
+function began() { drawPlay(true); misses = 0; $('toast').classList.remove('show'); ask(false); }
 function failed() {
   toast(`"${current().t}" won't play right now. Skipping it.`);
   if (++misses < 5) setTimeout(() => skip(1), 1500);
@@ -335,25 +328,79 @@ audio.ontimeupdate = () => { if (source === 'file') { at = audio.currentTime; le
 navigator.mediaSession?.setActionHandler('nexttrack', () => skip(1));
 navigator.mediaSession?.setActionHandler('previoustrack', () => skip(-1));
 
-function connect() {
-  const first = canPlay(current()) && current().sc ? current() : SONGS.mine.find(s => s.sc);
-  $('sc').src = `https://w.soundcloud.com/player/?${new URLSearchParams({ url: scUrl(first), ...look })}`;
-  if (!window.SC) return;
-  sc = SC.Widget('sc');
-  const E = SC.Widget.Events, on = (e, f) => sc.bind(e, d => { if (source === 'sc' && !loading) f(d); });
-  sc.bind(E.READY, () => {
-    if (ready) return;
-    ready = true;
-    arrived();
-    if (source === 'sc' && (wanted || current() !== first)) cue(current(), wanted);
-  });
-  on(E.PLAY, () => { began(); sc.getDuration(ms => { if (ms && source === 'sc') len = ms / 1000; }); });
-  on(E.PAUSE, () => drawPlay(false));
-  on(E.PLAY_PROGRESS, d => { at = d.currentPosition / 1000; });
-  on(E.FINISH, () => { drawPlay(false); skip(1, true); });
-  on(E.ERROR, failed);
+// ---- SoundCloud players. They stay open and are never reloaded: an iPhone only allows sound in a page that got a tap,
+// and a reload loses that. One page holds all of fakemink's own songs; every other song has a page of its own.
+const iphone = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const players = new Map();
+let active, soundId, fresh;   // page in use, the song expected from it, and whether that song starts from 0:00
+const idle = p => p !== active || !wanted;
+const pageOf = s => s.sc.startsWith('fakemink/') ? 'fakemink' : s.sc;
+function page(name) {
+  if (players.has(name)) return players.get(name);
+  const p = { songs: new Map(), used: new Set(), on: 0, ready: false, primed: !iphone, open: !iphone, frame: document.createElement('iframe') };
+  players.set(name, p);
+  p.frame.title = 'SoundCloud player';
+  p.frame.allow = 'autoplay; encrypted-media';
+  if (name === 'fakemink') p.frame.className = 'long';   // the list only loads as far as it can be seen
+  p.frame.src = `https://w.soundcloud.com/player/?${new URLSearchParams({ url: scUrl(name), single_active: false, show_artwork: false, hide_related: true, show_comments: false, show_teaser: false, show_reposts: false })}`;
+  $('frames').append(p.frame);
+  p.w = SC.Widget(p.frame);
+  const E = SC.Widget.Events, mine = d => p === active && d.soundId === soundId;
+  p.loaded = new Promise(done => p.w.bind(E.READY, () => {
+    if (p.ready) return;
+    p.ready = true;
+    p.w.setVolume(saved.vol);
+    if (iphone) { p.w.play(); setTimeout(() => primed(p), 4000); }   // blocked without a tap, but it fetches the song so the tap works at once
+    list(p);
+    done();
+  }));
+  p.w.bind(E.PLAY, d => { if (idle(p)) { if (p.primed) p.w.pause(); } else if (mine(d)) began(); });
+  p.w.bind(E.PAUSE, d => { primed(p); if (mine(d)) drawPlay(false); });
+  p.w.bind(E.PLAY_PROGRESS, d => { if (mine(d) && !fresh) at = d.currentPosition / 1000; if (idle(p)) p.w.pause(); });
+  p.w.bind(E.FINISH, d => { p.on = -1; if (mine(d)) { drawPlay(false); p.w.pause(); skip(1, true); } });
+  p.w.bind(E.ERROR, () => { if (p === active && wanted) failed(); });
+  return p;
 }
-let dragging = false;
+function primed(p) {
+  if (p.primed) return;
+  p.primed = true;
+  if (p === active) { document.body.classList.remove('waiting'); if (wanted) toast('Ready. Tap play'); }
+}
+// Read which songs a page holds. The long list grows for a few seconds
+function list(p, still = 0) {
+  p.w.getSounds(all => {
+    const before = p.songs.size;
+    all.forEach((x, i) => x.permalink_url && p.songs.set(x.permalink_url.replace('https://soundcloud.com/', ''), { i, id: x.id, wave: x.waveform_url, len: x.duration / 1000 }));
+    if (p === active && !soundId) go();
+    still = p.songs.size === before ? still + 1 : 0;
+    if (p.frame.className && still < 6) setTimeout(list, 1000, p, still);
+    else if (p === active && !soundId && wanted) failed();
+  });
+}
+// Play the current song on its page, if the page has it yet
+function go() {
+  const p = active, x = p.songs.get(current().sc);
+  document.body.classList.toggle('waiting', !p.primed);
+  if (!x) return;
+  if (soundId !== x.id) { soundId = x.id; len = x.len; drawWave(x.wave); }
+  if (!wanted || !p.primed) return;
+  p.on === x.i ? p.w.play() : p.w.skip(x.i);
+  if (fresh && p.used.has(x.i)) p.w.seekTo(0);
+  p.on = x.i; p.used.add(x.i); fresh = false;
+  help();
+}
+// Any tap unlocks every page that is ready, so later songs can start by themselves
+document.addEventListener('click', () => {
+  if (iphone && !audio.src) audio.load();
+  const locked = [...players.values()].filter(p => p.primed && !p.open);
+  locked.forEach(p => { p.open = true; p.w.play(); });
+  setTimeout(() => locked.forEach(p => { if (idle(p)) p.w.pause(); }));   // all but the one this tap started
+}, true);
+async function connect() {
+  if (!window.SC) return;
+  await page('fakemink').loaded;
+  if (iphone) for (const s of SONGS.mine) if (s.sc) page(pageOf(s));
+}let dragging = false;
 setInterval(() => {
   if (dragging) return;
   $('seek').max = len || 1;
@@ -367,7 +414,7 @@ $('seek').onchange = () => { dragging = false; seek(+$('seek').value); };
 $('wave').onclick = e => seek(e.offsetX / $('wave').offsetWidth * len);
 $('vol').value = saved.vol;
 audio.volume = saved.vol / 100;
-$('vol').oninput = () => { saved.vol = +$('vol').value; save(); audio.volume = saved.vol / 100; if (ready) sc.setVolume(saved.vol); };
+$('vol').oninput = () => { saved.vol = +$('vol').value; save(); audio.volume = saved.vol / 100; players.forEach(p => p.w.setVolume(saved.vol)); };
 
 // ---- Taps and keys
 $('play').onclick = toggle;
@@ -406,7 +453,7 @@ addEventListener('resize', () => { if (deck?.isConnected) { deck.scrollLeft = fr
   queue = SONGS.mine.filter(canPlay);
   pos = Math.max(0, queue.findIndex(s => s.key === saved.recent[0]));
   drawLists();
-  load(false);
   open();
+  load(false);
   connect();
 })();
