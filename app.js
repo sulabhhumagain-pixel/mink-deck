@@ -145,6 +145,13 @@ const pages = {
   },
 };
 function open() {
+  const asked = location.hash.startsWith('#song-') && byKey.get(decodeURIComponent(location.hash.slice(6)));   // a link from the Home Screen widget
+  if (asked) {
+    const id = SONGS.mine.includes(asked) ? 'mine' : 'mink';
+    history.replaceState(null, '', `#${id}`);
+    open();
+    return start(lists[id].get(), asked);
+  }
   const id = location.hash.slice(1) || 'home';
   shown = {}; deck = null;
   lists[id] ? pages.list(id) : (Object.hasOwn(pages, id) && id !== 'list' ? pages[id] : pages.home)();
@@ -464,6 +471,6 @@ addEventListener('resize', () => { if (deck?.isConnected) { deck.scrollLeft = fr
   pos = Math.max(0, queue.findIndex(s => s.key === saved.recent[0]));
   drawLists();
   open();
-  load(false);
+  if (!wanted) load(false);
   connect();
 })();
